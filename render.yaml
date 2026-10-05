@@ -27,6 +27,10 @@
 # Migration note: `prisma migrate deploy` runs on EVERY start. It is idempotent
 # (only applies pending migrations) and uses the plain DIRECT_URL for the
 # migration session while DATABASE_URL keeps serving requests.
+#
+# `prisma generate` lives inside the server's own `build` script, not here:
+# without it tsc compiles against whatever generated client npm happened to
+# bring down and the build fails on every column added since.
 
 services:
   - type: web
