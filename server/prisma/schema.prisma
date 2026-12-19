@@ -48,6 +48,17 @@ enum MembershipRole {
   VIEW
 }
 
+enum CashDirection {
+  IN
+  OUT
+}
+
+enum CashChannel {
+  CASH
+  TRANSFER
+  POS
+}
+
 model Tenant {
   id       String  @id @default(cuid())
   name     String
@@ -65,10 +76,11 @@ model Tenant {
   debtEntries        DebtEntry[]
   idempotencyRecords IdempotencyRecord[]
   deviceTokens       DeviceToken[]
+  cashEntries        CashEntry[]
 }
 
 // Phase 6: a person belongs to ANY number of shops, with a role per shop.
-// UserTenant is the join — one row per (user, shop). The "active shop" is a
+// UserTenant is the join - one row per (user, shop). The "active shop" is a
 // per-session choice (see Session + POST /auth/switch-shop), not user data.
 model User {
   id           String    @id @default(cuid())
@@ -279,4 +291,24 @@ model DeviceToken {
   lastSeenAt DateTime @default(now())
 
   @@index([tenantId])
+}
+
+// Manual cashbook entries ("money in / money out") kept separate from the
+// shop ledger. SALE/PAYMENT transactions remain the source of truth for
+// shop money; this table records OTHER inflows/outflows (rent, transport,
+// capital, personal spend, etc.). Money is integer minor units (kobo).
+model CashEntry {
+  id          String        @id @default(cuid())
+  tenantId    String
+  tenant      Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  direction   CashDirection
+  category    String
+  channel     CashChannel
+  amountMinor Int
+  note        String?
+  occurredAt  DateTime      @default(now())
+  createdAt   DateTime      @default(now())
+
+  @@index([tenantId, occurredAt])
+  @@index([tenantId, direction, occurredAt])
 }

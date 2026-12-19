@@ -1,11 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
 
+import { useFeedback } from "@/components/feedback";
+import { BreakdownList, ChannelSplit, LogMoneySheet, RecentMoneyList, type FinanceEntryInput } from "@/components/finance-cashflow";
 import { AmountText } from "@/components/ui/amount-text";
 import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Screen } from "@/components/ui/screen";
 import { ScreenHeader } from "@/components/ui/screen-header";
@@ -27,7 +30,7 @@ import {
 import { formatMoney } from "@/lib/money";
 import { formatDateTime } from "@/lib/time";
 import { cn } from "@/lib/cn";
-import { CustomerSummary, ProductSummary, TransactionSummary } from "@/lib/types";
+import { CustomerSummary, FinanceSummary, ProductSummary, TransactionSummary } from "@/lib/types";
 
 /**
  * The fifth tab: the month as one clear story. What sold, what made a real
@@ -36,8 +39,11 @@ import { CustomerSummary, ProductSummary, TransactionSummary } from "@/lib/types
  */
 export default function ReportScreen() {
   const router = useRouter();
-  const { tenant } = useAuth();
+  const { tenant, canTransact } = useAuth();
+  const feedback = useFeedback();
+  const queryClient = useQueryClient();
   const [period, setPeriod] = useState<PeriodKey>("month");
+  const [logOpen, setLogOpen] = useState(false);
 
   const productsQuery = useQuery({
     queryKey: ["products"],
@@ -50,6 +56,22 @@ export default function ReportScreen() {
   const transactionsQuery = useQuery({
     queryKey: ["transactions"],
     queryFn: () => api<{ transactions: TransactionSummary[] }>("/api/transactions"),
+  });
+  const financeQuery = useQuery({
+    queryKey: ["finance-summary", period],
+    queryFn: () => api<FinanceSummary>(`/api/finance/summary?period=${period}`),
+  });
+
+  const logMoney = useMutation({
+    mutationFn: (input: FinanceEntryInput) => api("/api/finance/entries", { method: "POST", body: input }),
+    onSuccess: (_data, input) => {
+      setLogOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["finance-summary"] });
+      feedback.show(input.direction === "IN" ? "Money in saved" : "Money out saved");
+    },
+    onError: (error) => {
+      feedback.show(error instanceof Error ? error.message : "Couldn't save this entry", "error");
+    },
   });
 
   const products = useMemo(() => productsQuery.data?.products ?? [], [productsQuery.data]);
@@ -70,6 +92,7 @@ export default function ReportScreen() {
   const movers = useMemo(() => slowMovers(transactions, products), [transactions, products]);
   const debtors = useMemo(() => topDebtors(customers), [customers]);
   const topDebtor = biggestDebtor(customers);
+  const finance = financeQuery.data ?? null;
 
   const idle = !productsQuery.isLoading && products.length === 0 && transactions.length === 0;
 
@@ -174,6 +197,54 @@ export default function ReportScreen() {
             </T>
           </Card>
         </Pressable>
+      </View>
+
+      <View className="mt-6">
+        <View className="mb-2.5 flex-row items-start justify-between gap-3">
+          <View className="flex-1">
+            <SectionHeader title="Money movement" />
+            <T className="mt-1 text-xs text-ink-faint">Cash in, cash out, and where it went.</T>
+          </View>
+          {canTransact ? <Button title="Log money" onPress={() => setLogOpen(true)} size="sm" block={false} /> : null}
+        </View>
+        <Card className="p-4">
+          <View className="flex-row gap-3">
+            <FlowBlock label="Money in" amount={finance?.inflowTotalMinor ?? 0} tone="accent" />
+            <FlowBlock label="Money out" amount={finance?.outflowTotalMinor ?? 0} tone="danger" />
+          </View>
+          <View className="mt-4 rounded-2xl bg-paper px-4 py-3">
+            <View className="flex-row items-center justify-between">
+              <T className="text-sm text-ink-soft">Net cashflow</T>
+              <T
+                weight="bold"
+                className="text-lg tabular-nums"
+                style={{ color: (finance?.netMinor ?? 0) >= 0 ? "#1F5D3C" : "#AC4431" }}>
+                {(finance?.netMinor ?? 0) < 0 ? "-" : ""}
+                {formatMoney(Math.abs(finance?.netMinor ?? 0))}
+              </T>
+            </View>
+            <T className="mt-1 text-xs leading-4 text-ink-faint">
+              Includes cash shop sales and debt payments, plus money you log here. Credit sales are not cash until paid.
+            </T>
+          </View>
+        </Card>
+      </View>
+
+      <View className="mt-4 gap-3">
+        <BreakdownList
+          title="Where money came from"
+          rows={finance?.inflowSources ?? []}
+          empty="No money in recorded for this period yet."
+          tone="accent"
+        />
+        <BreakdownList
+          title="Where money went"
+          rows={finance?.outflowCategories ?? []}
+          empty="No money out logged for this period yet."
+          tone="danger"
+        />
+        <ChannelSplit rows={finance?.channelSplit ?? []} />
+        <RecentMoneyList entries={finance?.entries ?? []} />
       </View>
 
       <View className="mt-3 flex-row gap-3">
@@ -312,7 +383,23 @@ export default function ReportScreen() {
           </View>
         </>
       )}
+
+      <LogMoneySheet
+        open={logOpen}
+        onClose={() => setLogOpen(false)}
+        onSubmit={(input) => logMoney.mutate(input)}
+        saving={logMoney.isPending}
+      />
     </Screen>
+  );
+}
+
+function FlowBlock({ label, amount, tone }: { label: string; amount: number; tone: "accent" | "danger" }) {
+  return (
+    <View className="flex-1 rounded-2xl bg-paper px-4 py-3.5">
+      <T className="text-xs text-ink-faint">{label}</T>
+      <AmountText amount={amount} size="lg" tone={tone === "danger" ? "debt" : "default"} className="mt-1" />
+    </View>
   );
 }
 

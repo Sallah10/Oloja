@@ -26,4 +26,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Ping Oloja API health endpoint
-        run: curl --fail --silent --show-error --max-time 30 https://oloja-api.onrender.com/health && echo ""
+        run: curl --fail --silent --show-error --max-time 90 https://oloja-api.onrender.com/health && echo ""

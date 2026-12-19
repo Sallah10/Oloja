@@ -310,7 +310,7 @@ export default function InventoryScreen() {
               body={error instanceof ApiError ? error.message : "Something went wrong."}>
               <Button title="Try again" onPress={() => void refetch()} />
             </EmptyState>
-          ) : isLoading ? null : products.length === 0 ? (
+          ) : isLoading ? undefined : products.length === 0 ? (
             <EmptyState
               icon="cube-outline"
               title="The shelf is empty"

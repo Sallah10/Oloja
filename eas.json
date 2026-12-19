@@ -9,10 +9,21 @@
       "distribution": "internal"
     },
     "preview": {
-      "distribution": "internal"
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://oloja-api.onrender.com",
+        "EXPO_PUBLIC_USE_MOCK_API": "false"
+      }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "env": {
+        "EXPO_PUBLIC_API_URL": "https://oloja-api.onrender.com",
+        "EXPO_PUBLIC_USE_MOCK_API": "false"
+      }
     }
   },
   "submit": {

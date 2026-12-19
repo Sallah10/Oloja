@@ -7,6 +7,7 @@ import { z } from "zod";
 import { HttpError } from "./lib/http-error.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { customersRouter } from "./routes/customers.routes.js";
+import { financeRouter } from "./routes/finance.routes.js";
 import { invitesRouter } from "./routes/invites.routes.js";
 import { notificationsRouter } from "./routes/notifications.routes.js";
 import { productsRouter } from "./routes/products.routes.js";
@@ -30,6 +31,7 @@ app.use("/api/invites", invitesRouter);
 app.use("/api", productsRouter);
 app.use("/api", customersRouter);
 app.use("/api", salesRouter);
+app.use("/api", financeRouter);
 app.use("/api", notificationsRouter);
 app.use("/api", whisperRouter);
 

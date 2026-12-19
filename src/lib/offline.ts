@@ -2,7 +2,7 @@ import { AppState } from "react-native";
 import Storage from "expo-sqlite/kv-store";
 
 import { ApiError } from "./errors";
-import { CustomerSummary, ProductSummary, TransactionSummary } from "./types";
+import { CashEntrySummary, CustomerSummary, FinanceSummary, ProductSummary, TransactionSummary } from "./types";
 
 // ---------------------------------------------------------------------------
 // Phase 5 - the offline layer.
@@ -31,6 +31,7 @@ type Mirror = {
   products: { products: ProductSummary[] } | null;
   customers: { customers: CustomerSummary[] } | null;
   transactions: { transactions: TransactionSummary[] } | null;
+  finance: Record<string, FinanceSummary>;
 };
 
 export type OutboxRow = {
@@ -51,6 +52,7 @@ const emptyMirror = (): Mirror => ({
   products: null,
   customers: null,
   transactions: null,
+  finance: {},
 });
 
 let mirror: Mirror = emptyMirror();
@@ -169,6 +171,20 @@ export function captureLists(
   notify();
 }
 
+function financeKeyFromPath(path: string): string | null {
+  const match = path.match(/^\/api\/finance\/summary(?:\?period=(week|month|quarter|all))?$/);
+  if (!match) return null;
+  return match[1] ?? "month";
+}
+
+export function captureFinance(path: string, summary: FinanceSummary): void {
+  const key = financeKeyFromPath(path) ?? summary.period ?? "month";
+  mirror.finance[key] = summary;
+  mirror.syncedAt = new Date().toISOString();
+  void persist();
+  notify();
+}
+
 // ---- Local (offline) reads --------------------------------------------------
 
 function productsList(): ProductSummary[] {
@@ -185,6 +201,9 @@ function localReadOrNull(path: string): unknown {
   if (path === "/api/products") return mirror.products;
   if (path === "/api/customers") return mirror.customers;
   if (path === "/api/transactions") return mirror.transactions;
+
+  const financeKey = financeKeyFromPath(path);
+  if (financeKey) return mirror.finance[financeKey];
 
   const productMatch = path.match(/^\/api\/products\/([^/]+)$/);
   if (productMatch) {
@@ -232,6 +251,68 @@ export function localRead(path: string): unknown | undefined {
 
 function unreachable(message: string): ApiError {
   return new ApiError(400, message);
+}
+
+const IN_CATEGORIES = new Set(["SALES_EXTRA", "DEBT_PAYMENT", "CAPITAL", "OTHER_INCOME"]);
+const OUT_CATEGORIES = new Set(["RESTOCK", "RENT", "TRANSPORT", "UTILITIES", "SALARY", "PERSONAL", "OTHER_EXPENSE"]);
+const CATEGORY_LABELS: Record<string, string> = {
+  SALES_EXTRA: "Other sales",
+  DEBT_PAYMENT: "Debt payment (other)",
+  CAPITAL: "Capital added",
+  OTHER_INCOME: "Other money in",
+  RESTOCK: "Restock / goods",
+  RENT: "Rent",
+  TRANSPORT: "Transport",
+  UTILITIES: "Utilities",
+  SALARY: "Salary / wages",
+  PERSONAL: "Personal",
+  OTHER_EXPENSE: "Other expense",
+};
+const CHANNEL_LABELS: Record<string, string> = { CASH: "Cash", TRANSFER: "Transfer", POS: "POS", SHOP: "Shop (untracked channel)" };
+
+function inPeriod(occurredAt: string, period: FinanceSummary["period"]): boolean {
+  if (period === "all") return true;
+  const now = new Date();
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  if (period === "week") start.setDate(start.getDate() - 6);
+  else if (period === "month") start.setDate(1);
+  else start.setMonth(Math.floor(start.getMonth() / 3) * 3, 1);
+  return new Date(occurredAt).getTime() >= start.getTime();
+}
+
+function applyFinanceEntryToSummary(summary: FinanceSummary, entry: CashEntrySummary) {
+  if (!inPeriod(entry.occurredAt, summary.period)) return;
+  if (entry.direction === "IN") {
+    summary.manualInMinor += entry.amountMinor;
+    summary.inflowTotalMinor += entry.amountMinor;
+    const row = summary.inflowSources.find((r) => r.key === entry.category);
+    if (row) row.amountMinor += entry.amountMinor;
+    else summary.inflowSources.push({ key: entry.category, label: CATEGORY_LABELS[entry.category] ?? entry.category, amountMinor: entry.amountMinor });
+    summary.inflowSources.sort((a, b) => b.amountMinor - a.amountMinor);
+  } else {
+    summary.manualOutMinor += entry.amountMinor;
+    summary.outflowTotalMinor += entry.amountMinor;
+    const row = summary.outflowCategories.find((r) => r.key === entry.category);
+    if (row) row.amountMinor += entry.amountMinor;
+    else summary.outflowCategories.push({ key: entry.category, label: CATEGORY_LABELS[entry.category] ?? entry.category, amountMinor: entry.amountMinor });
+    summary.outflowCategories.sort((a, b) => b.amountMinor - a.amountMinor);
+  }
+  summary.netMinor = summary.inflowTotalMinor - summary.outflowTotalMinor;
+  const ch = summary.channelSplit.find((c) => c.channel === entry.channel);
+  if (ch) {
+    if (entry.direction === "IN") ch.inMinor += entry.amountMinor;
+    else ch.outMinor += entry.amountMinor;
+  } else {
+    summary.channelSplit.push({
+      channel: entry.channel,
+      label: CHANNEL_LABELS[entry.channel] ?? entry.channel,
+      inMinor: entry.direction === "IN" ? entry.amountMinor : 0,
+      outMinor: entry.direction === "OUT" ? entry.amountMinor : 0,
+    });
+  }
+  summary.channelSplit.sort((a, b) => b.inMinor + b.outMinor - (a.inMinor + a.outMinor));
+  summary.entries = [entry, ...summary.entries].slice(0, 60);
 }
 
 // Simulates what the server would have returned, applying the write to the
@@ -364,6 +445,31 @@ function simulateMutation(
     };
   }
 
+  if (path === "/api/finance/entries" && method === "POST") {
+    const direction = body.direction === "OUT" ? "OUT" : "IN";
+    const category = String(body.category ?? "");
+    const channel = body.channel === "TRANSFER" || body.channel === "POS" ? body.channel : "CASH";
+    const amountMinor = Number(body.amountMinor);
+    if (!Number.isFinite(amountMinor) || amountMinor <= 0) throw unreachable("Enter a valid amount");
+    if (direction === "IN" && !IN_CATEGORIES.has(category)) throw unreachable("Choose a money-in category");
+    if (direction === "OUT" && !OUT_CATEGORIES.has(category)) throw unreachable("Choose a money-out category");
+    const entry: CashEntrySummary = {
+      id,
+      direction,
+      category,
+      channel,
+      amountMinor,
+      note: body.note ? String(body.note) : null,
+      occurredAt: typeof body.occurredAt === "string" ? body.occurredAt : now,
+      createdAt: now,
+    };
+    for (const summary of Object.values(mirror.finance)) {
+      applyFinanceEntryToSummary(summary, entry);
+    }
+    void persist();
+    return { entry };
+  }
+
   throw unreachable("This action needs a connection right now.");
 }
 
@@ -432,14 +538,22 @@ export async function requestSync(executor: SyncExecutor): Promise<void> {
     if (!ok) return;
     setOnline(true);
     // Re-capture the truth now that the server has absorbed the outbox.
-    const [products, customers, transactions] = await Promise.all([
+    const financePaths = (["month", "week", "quarter", "all"] as const)
+      .filter((p) => mirror.finance[p])
+      .map((p) => `/api/finance/summary?period=${p}`);
+    const [products, customers, transactions, ...financeResults] = await Promise.all([
       executor<{ products: ProductSummary[] }>("GET", "/api/products").catch(() => null),
       executor<{ customers: CustomerSummary[] }>("GET", "/api/customers").catch(() => null),
       executor<{ transactions: TransactionSummary[] }>("GET", "/api/transactions").catch(() => null),
+      ...financePaths.map((p) => executor<FinanceSummary>("GET", p).catch(() => null)),
     ]);
     if (products || customers || transactions) {
       captureLists(products, customers, transactions);
     }
+    financePaths.forEach((path, i) => {
+      const summary = financeResults[i] as FinanceSummary | null;
+      if (summary) captureFinance(path, summary);
+    });
     notifySyncComplete();
   } finally {
     syncing = false;

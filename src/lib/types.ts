@@ -81,3 +81,46 @@ export type ShopMember = {
   role: MembershipRole;
   joinedAt: string;
 };
+
+export type CashDirection = "IN" | "OUT";
+export type CashChannel = "CASH" | "TRANSFER" | "POS";
+
+export type CashEntrySummary = {
+  id: string;
+  direction: CashDirection;
+  category: string;
+  channel: CashChannel;
+  amountMinor: number;
+  note: string | null;
+  occurredAt: string;
+  createdAt: string;
+};
+
+export type FinanceBreakdownRow = {
+  key: string;
+  label: string;
+  amountMinor: number;
+};
+
+export type FinanceChannelRow = {
+  channel: string;
+  label: string;
+  inMinor: number;
+  outMinor: number;
+};
+
+export type FinanceSummary = {
+  period: "week" | "month" | "quarter" | "all";
+  start: string | null;
+  inflowTotalMinor: number;
+  outflowTotalMinor: number;
+  netMinor: number;
+  shopSalesCashMinor: number;
+  shopPaymentsMinor: number;
+  manualInMinor: number;
+  manualOutMinor: number;
+  inflowSources: FinanceBreakdownRow[];
+  outflowCategories: FinanceBreakdownRow[];
+  channelSplit: FinanceChannelRow[];
+  entries: CashEntrySummary[];
+};

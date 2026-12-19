@@ -234,7 +234,7 @@ export default function CustomersScreen() {
         keyExtractor={(item) => item.id}
         ListHeaderComponent={header}
         ListEmptyComponent={
-          listQuery.isLoading ? null : customers.length === 0 ? (
+          listQuery.isLoading ? undefined : customers.length === 0 ? (
             <EmptyState
               icon="people-outline"
               title="Nobody owes you yet"

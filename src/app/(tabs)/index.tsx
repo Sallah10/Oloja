@@ -1,8 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 
+import { FinanceCard, FinanceEntryInput, LogMoneySheet } from "@/components/finance-cashflow";
+import { useFeedback } from "@/components/feedback";
 import { AmountText } from "@/components/ui/amount-text";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -25,11 +28,14 @@ import {
 } from "@/lib/insights";
 import { formatMoney } from "@/lib/money";
 import { greeting } from "@/lib/time";
-import { CustomerSummary, ProductSummary, TransactionSummary } from "@/lib/types";
+import { CustomerSummary, FinanceSummary, ProductSummary, TransactionSummary } from "@/lib/types";
 
 export default function DashboardScreen() {
   const router = useRouter();
   const { tenant, user, canTransact } = useAuth();
+  const feedback = useFeedback();
+  const queryClient = useQueryClient();
+  const [logOpen, setLogOpen] = useState(false);
 
   const productsQuery = useQuery({
     queryKey: ["products"],
@@ -43,6 +49,10 @@ export default function DashboardScreen() {
     queryKey: ["transactions"],
     queryFn: () => api<{ transactions: TransactionSummary[] }>("/api/transactions"),
   });
+  const financeQuery = useQuery({
+    queryKey: ["finance-summary", "month"],
+    queryFn: () => api<FinanceSummary>("/api/finance/summary?period=month"),
+  });
 
   const products = productsQuery.data?.products ?? [];
   const customers = customersQuery.data?.customers ?? [];
@@ -55,6 +65,18 @@ export default function DashboardScreen() {
   const stock = stockCounts(products);
   const top = topProductThisWeek(transactions, products);
   const debtor = biggestDebtor(customers);
+
+  const logMoney = useMutation({
+    mutationFn: (input: FinanceEntryInput) => api("/api/finance/entries", { method: "POST", body: input }),
+    onSuccess: (_data, input) => {
+      setLogOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["finance-summary"] });
+      feedback.show(input.direction === "IN" ? "Money in saved" : "Money out saved");
+    },
+    onError: (error) => {
+      feedback.show(error instanceof Error ? error.message : "Couldn't save this entry", "error");
+    },
+  });
 
   const firstName = user?.name?.split(/\s+/)[0] ?? "there";
   const dateLabel = new Date().toLocaleDateString("en-NG", {
@@ -203,6 +225,14 @@ export default function DashboardScreen() {
         </View>
       </View>
 
+      <View className="mt-5">
+        <FinanceCard
+          summary={financeQuery.data ?? null}
+          canLog={canTransact}
+          onLog={() => setLogOpen(true)}
+        />
+      </View>
+
       {canTransact ? (
         <View className="mt-6">
           <SectionHeader title="Quick actions" className="mb-2.5" />
@@ -256,6 +286,13 @@ export default function DashboardScreen() {
           numbers always tell the truth, even on the busiest market day.
         </Text>
       </View>
+
+      <LogMoneySheet
+        open={logOpen}
+        onClose={() => setLogOpen(false)}
+        onSubmit={(input) => logMoney.mutate(input)}
+        saving={logMoney.isPending}
+      />
     </Screen>
   );
 }

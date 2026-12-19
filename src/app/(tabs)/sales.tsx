@@ -450,7 +450,7 @@ export default function SalesScreen() {
         keyExtractor={(g) => g.key}
         ListHeaderComponent={header}
         ListEmptyComponent={
-          transactionsQuery.isLoading ? null : (
+          transactionsQuery.isLoading ? undefined : (
             <EmptyState
               icon="receipt-outline"
               title="No sales yet"

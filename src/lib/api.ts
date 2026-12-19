@@ -4,6 +4,7 @@ import { ApiError } from "./errors";
 import { mockRequest } from "./mock-api";
 import {
   bootOffline,
+  captureFinance,
   captureLists,
   enqueueAndSimulate,
   hasMirror,
@@ -11,7 +12,7 @@ import {
   requestSync,
   setOnline,
 } from "./offline";
-import { CustomerSummary, ProductSummary, TransactionSummary } from "./types";
+import { CustomerSummary, FinanceSummary, ProductSummary, TransactionSummary } from "./types";
 
 // Demo mode: EXPO_PUBLIC_USE_MOCK_API=true answers every request with local
 // fake data (see mock-api.ts), so the app is fully clickable before the phone
@@ -109,6 +110,8 @@ function captureOnSuccess(path: string, result: unknown): void {
     captureLists(null, result as { customers: CustomerSummary[] }, null);
   } else if (path === "/api/transactions") {
     captureLists(null, null, result as { transactions: TransactionSummary[] });
+  } else if (path.startsWith("/api/finance/summary")) {
+    captureFinance(path, result as FinanceSummary);
   }
 }
 

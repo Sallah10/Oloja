@@ -105,12 +105,14 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
 
 const styles = StyleSheet.create({
   wrap: {
-    position: "absolute",
     left: 0,
     right: 0,
     alignItems: "center",
     zIndex: 999,
-    ...Platform.select({ web: { position: "fixed" as const } }),
+    ...Platform.select({
+      web: { position: "fixed" as const },
+      default: { position: "absolute" as const },
+    }),
   },
   toast: {
     flexDirection: "row",

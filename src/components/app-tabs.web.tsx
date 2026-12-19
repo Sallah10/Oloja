@@ -1,5 +1,6 @@
 import { TabList, TabSlot, Tabs, TabTrigger, TabTriggerSlotProps } from "expo-router/ui";
 import type { Href } from "expo-router";
+import type { ComponentPropsWithRef } from "react";
 import { Pressable, Text, View } from "react-native";
 
 const TABS: { name: string; label: string; href: Href }[] = [
@@ -27,9 +28,9 @@ export default function AppTabs() {
   );
 }
 
-function TabButton({ children, isFocused, ...props }: TabTriggerSlotProps) {
+function TabButton({ children, isFocused, ref, ...props }: TabTriggerSlotProps) {
   return (
-    <Pressable {...props}>
+    <Pressable ref={ref as ComponentPropsWithRef<typeof Pressable>["ref"]} {...props}>
       {({ pressed }) => (
         <View
           className={`rounded-md px-3 py-1.5 ${isFocused ? "bg-accent-tint" : ""} ${
