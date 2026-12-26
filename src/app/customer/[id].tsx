@@ -19,6 +19,11 @@ import { formatMoney, toMinorUnits } from "@/lib/money";
 import { notifyBalanceCleared } from "@/lib/notifications";
 import { formatDateTime } from "@/lib/time";
 import { CustomerSummary, DebtEntry } from "@/lib/types";
+import {
+  buildDebtReminderMessage,
+  buildPaymentReceiptMessage,
+  shareWhatsApp,
+} from "@/lib/whatsapp";
 
 type Draft = { name: string; phone: string };
 
@@ -26,7 +31,7 @@ const toDraft = (c: CustomerSummary): Draft => ({ name: c.name, phone: c.phone ?
 
 export default function CustomerScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { isSignedIn, canTransact } = useAuth();
+  const { isSignedIn, canTransact, tenant } = useAuth();
   const queryClient = useQueryClient();
   const feedback = useFeedback();
 
@@ -35,6 +40,7 @@ export default function CustomerScreen() {
   const [payOpen, setPayOpen] = useState(false);
   const [payAmount, setPayAmount] = useState("");
   const [payError, setPayError] = useState<string | null>(null);
+  const [lastPaid, setLastPaid] = useState<{ paidMinor: number; remainingMinor: number } | null>(null);
 
   const customerQuery = useQuery({
     queryKey: ["customer", id],
@@ -69,6 +75,8 @@ export default function CustomerScreen() {
     mutationFn: (input: { customerId: string; amountMinor: number }) =>
       api("/api/payments", { method: "POST", body: input }),
     onSuccess: (_data, input) => {
+      const remaining = Math.max(0, (customer?.debtMinor ?? 0) - input.amountMinor);
+      setLastPaid({ paidMinor: input.amountMinor, remainingMinor: remaining });
       setPayOpen(false);
       setPayAmount("");
       setPayError(null);
@@ -143,17 +151,55 @@ export default function CustomerScreen() {
           </View>
 
           {canTransact && !payOpen ? (
-            <Button
-              title={inDebt ? "Record a payment" : "Record a payment"}
-              icon="wallet-outline"
-              variant={inDebt ? "primary" : "secondary"}
-              disabled={!inDebt}
-              onPress={() => {
-                setPayOpen(true);
-                setPayAmount(inDebt ? String(customer.debtMinor / 100) : "");
-                setPayError(null);
-              }}
-            />
+            <View className="gap-2.5">
+              <Button
+                title="Record a payment"
+                icon="wallet-outline"
+                variant={inDebt ? "primary" : "secondary"}
+                disabled={!inDebt}
+                onPress={() => {
+                  setPayOpen(true);
+                  setPayAmount(inDebt ? String(customer.debtMinor / 100) : "");
+                  setPayError(null);
+                  setLastPaid(null);
+                }}
+              />
+              {inDebt ? (
+                <Button
+                  title="Send reminder on WhatsApp"
+                  icon="logo-whatsapp"
+                  variant="secondary"
+                  onPress={() =>
+                    void shareWhatsApp({
+                      phone: customer.phone,
+                      message: buildDebtReminderMessage({
+                        shopName: tenant?.name,
+                        customerName: customer.name,
+                        debtMinor: customer.debtMinor,
+                      }),
+                    })
+                  }
+                />
+              ) : null}
+              {lastPaid ? (
+                <Button
+                  title={`Send ${formatMoney(lastPaid.paidMinor)} receipt on WhatsApp`}
+                  icon="logo-whatsapp"
+                  variant="secondary"
+                  onPress={() =>
+                    void shareWhatsApp({
+                      phone: customer.phone,
+                      message: buildPaymentReceiptMessage({
+                        shopName: tenant?.name,
+                        customerName: customer.name,
+                        paidMinor: lastPaid.paidMinor,
+                        remainingMinor: lastPaid.remainingMinor,
+                      }),
+                    })
+                  }
+                />
+              ) : null}
+            </View>
           ) : null}
 
           {canTransact && payOpen ? (

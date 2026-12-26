@@ -24,8 +24,17 @@ import { salesToday } from "@/lib/insights";
 import { formatMoney } from "@/lib/money";
 import { dayGroupLabel, formatTimeOfDay } from "@/lib/time";
 import { CustomerSummary, ProductSummary, TransactionSummary } from "@/lib/types";
+import { buildSaleReceiptMessage, shareWhatsApp } from "@/lib/whatsapp";
 
 type PayMode = "cash" | "credit";
+type BasketLine = { productId: string; quantity: number };
+type LastReceipt = {
+  items: { name: string; quantity: number; lineTotalMinor: number }[];
+  totalMinor: number;
+  onCredit: boolean;
+  customerName?: string | null;
+  customerPhone?: string | null;
+};
 
 type TxGroup = { key: string; title: string; items: TransactionSummary[] };
 
@@ -49,11 +58,11 @@ export default function SalesScreen() {
   const feedback = useFeedback();
 
   const [manualRecord, setManualRecord] = useState(false);
-  const [productId, setProductId] = useState<string | null>(null);
-  const [quantity, setQuantity] = useState(1);
+  const [basket, setBasket] = useState<BasketLine[]>([]);
   const [mode, setMode] = useState<PayMode>("cash");
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [lastReceipt, setLastReceipt] = useState<LastReceipt | null>(null);
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [newName, setNewName] = useState("");
   const [newPhone, setNewPhone] = useState("");
@@ -94,18 +103,55 @@ export default function SalesScreen() {
 
   const saleMutation = useMutation({
     mutationFn: (input: {
-      productId: string;
-      quantity: number;
-      unitPriceMinor: number;
+      items: { productId: string; quantity: number; unitPriceMinor: number; name: string }[];
       onCredit: boolean;
       customerId?: string;
-    }) => api("/api/sales", { method: "POST", body: input }),
+      customerName?: string | null;
+      customerPhone?: string | null;
+    }) => {
+      if (input.items.length === 1) {
+        const only = input.items[0];
+        return api("/api/sales", {
+          method: "POST",
+          body: {
+            productId: only.productId,
+            quantity: only.quantity,
+            unitPriceMinor: only.unitPriceMinor,
+            onCredit: input.onCredit,
+            customerId: input.customerId,
+          },
+        });
+      }
+      return api("/api/sales/basket", {
+        method: "POST",
+        body: {
+          items: input.items.map((i) => ({
+            productId: i.productId,
+            quantity: i.quantity,
+            unitPriceMinor: i.unitPriceMinor,
+          })),
+          onCredit: input.onCredit,
+          customerId: input.customerId,
+        },
+      });
+    },
     onSuccess: (_data, input) => {
-      const total = input.quantity * input.unitPriceMinor;
+      const total = input.items.reduce((sum, i) => sum + i.quantity * i.unitPriceMinor, 0);
+      setLastReceipt({
+        items: input.items.map((i) => ({
+          name: i.name,
+          quantity: i.quantity,
+          lineTotalMinor: i.quantity * i.unitPriceMinor,
+        })),
+        totalMinor: total,
+        onCredit: input.onCredit,
+        customerName: input.customerName,
+        customerPhone: input.customerPhone,
+      });
       closeRecord();
-      setProductId(null);
-      setQuantity(1);
+      setBasket([]);
       setCustomerId(null);
+      setMode("cash");
       setError(null);
       feedback.show(`Sale recorded · ${formatMoney(total)}`, "success");
       invalidateAll();
@@ -138,14 +184,43 @@ export default function SalesScreen() {
   const groups = useMemo(() => groupTransactions(transactions), [transactions]);
   const today = salesToday(transactions);
 
-  const selectedProduct = products.find((p) => p.id === productId) ?? null;
-  const priceMinor = selectedProduct?.priceMinor ?? 0;
-  const totalMinor = priceMinor * quantity;
+  const basketItems = useMemo(
+    () =>
+      basket
+        .map((line) => {
+          const product = products.find((p) => p.id === line.productId);
+          return product ? { ...line, product } : null;
+        })
+        .filter((x): x is { productId: string; quantity: number; product: ProductSummary } => x !== null),
+    [basket, products],
+  );
+  const totalMinor = basketItems.reduce(
+    (sum, item) => sum + item.product.priceMinor * item.quantity,
+    0,
+  );
 
-  const selectProduct = (id: string) => {
-    setProductId(id);
-    setQuantity(1);
+  const addToBasket = (id: string) => {
+    const product = products.find((p) => p.id === id);
+    if (!product || product.stockQty <= 0) return;
     setError(null);
+    setBasket((prev) => {
+      const existing = prev.find((l) => l.productId === id);
+      if (existing) {
+        if (existing.quantity >= product.stockQty) return prev;
+        return prev.map((l) => (l.productId === id ? { ...l, quantity: l.quantity + 1 } : l));
+      }
+      return [...prev, { productId: id, quantity: 1 }];
+    });
+  };
+
+  const setLineQuantity = (id: string, nextQty: number) => {
+    const product = products.find((p) => p.id === id);
+    if (nextQty <= 0) {
+      setBasket((prev) => prev.filter((l) => l.productId !== id));
+      return;
+    }
+    const capped = product ? Math.min(nextQty, product.stockQty) : nextQty;
+    setBasket((prev) => prev.map((l) => (l.productId === id ? { ...l, quantity: capped } : l)));
   };
 
   const onScanBarcode = (code: string) => {
@@ -162,21 +237,26 @@ export default function SalesScreen() {
       feedback.show(`${match.name} is out of stock`, "error");
       return;
     }
-    selectProduct(match.id);
-    feedback.show(`${match.name} · ${formatMoney(match.priceMinor)}`, "success");
+    addToBasket(match.id);
+    feedback.show(`Added ${match.name} · ${formatMoney(match.priceMinor)}`, "success");
   };
 
   const submitSale = () => {
     setError(null);
-    if (!selectedProduct) return setError("Pick a product first");
-    if (quantity <= 0) return setError("Enter how many were sold");
+    if (basketItems.length === 0) return setError("Pick at least one product");
     if (mode === "credit" && !customerId) return setError("Choose who is buying on credit");
+    const customer = customerId ? customers.find((c) => c.id === customerId) : null;
     saleMutation.mutate({
-      productId: selectedProduct.id,
-      quantity,
-      unitPriceMinor: priceMinor,
+      items: basketItems.map((i) => ({
+        productId: i.product.id,
+        quantity: i.quantity,
+        unitPriceMinor: i.product.priceMinor,
+        name: i.product.name,
+      })),
       onCredit: mode === "credit",
       customerId: customerId ?? undefined,
+      customerName: customer?.name ?? null,
+      customerPhone: customer?.phone ?? null,
     });
   };
 
@@ -208,6 +288,46 @@ export default function SalesScreen() {
               {today.count} sale{today.count === 1 ? "" : "s"}
             </T>
           </View>
+        </Card>
+      ) : null}
+
+      {lastReceipt && !recording ? (
+        <Card className="mt-4 flex-row items-center justify-between gap-3 px-4 py-3">
+          <View className="min-w-0 flex-1">
+            <T weight="semibold" className="text-sm text-ink">
+              Sale recorded · {formatMoney(lastReceipt.totalMinor)}
+            </T>
+            <T className="mt-0.5 text-xs text-ink-soft" numberOfLines={1}>
+              {lastReceipt.items.map((i) => `${i.name} × ${i.quantity}`).join(", ")}
+            </T>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              void shareWhatsApp({
+                phone: lastReceipt.customerPhone,
+                message: buildSaleReceiptMessage({
+                  shopName: tenant?.name,
+                  items: lastReceipt.items,
+                  totalMinor: lastReceipt.totalMinor,
+                  onCredit: lastReceipt.onCredit,
+                  customerName: lastReceipt.customerName,
+                }),
+              })
+            }
+            className="flex-row items-center gap-1.5 rounded-full bg-accent px-3 py-2 active:opacity-80">
+            <Ionicons name="logo-whatsapp" size={14} color="#FFF" />
+            <T weight="semibold" className="text-xs text-white">
+              Receipt
+            </T>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss receipt"
+            onPress={() => setLastReceipt(null)}
+            className="p-1 active:opacity-70">
+            <Ionicons name="close" size={16} color="#7A6E5A" />
+          </Pressable>
         </Card>
       ) : null}
 
@@ -260,15 +380,15 @@ export default function SalesScreen() {
                 keyExtractor={(item) => item.id}
                 contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
                 renderItem={({ item }) => {
-                  const selected = productId === item.id;
+                  const inBasket = basket.find((l) => l.productId === item.id);
                   const out = item.stockQty <= 0;
                   return (
                     <Chip
-                      label={item.name}
+                      label={inBasket ? `${item.name} (${inBasket.quantity})` : item.name}
                       subtitle={`${formatMoney(item.priceMinor)} · ${out ? "out of stock" : `${item.stockQty} left`}`}
-                      selected={selected}
+                      selected={Boolean(inBasket)}
                       disabled={out}
-                      onPress={() => selectProduct(item.id)}
+                      onPress={() => addToBasket(item.id)}
                     />
                   );
                 }}
@@ -279,20 +399,36 @@ export default function SalesScreen() {
             </View>
           </View>
 
-          {selectedProduct ? (
-            <View className="mt-4 gap-2.5">
-              <StepLabel n={2} text="How many?" />
-              <View className="flex-row items-center gap-3">
-                <Stepper value={quantity} onChange={setQuantity} />
-                <View className="flex-1 items-end">
-                  <T className="text-xs text-ink-faint">Total so far</T>
-                  <AmountText amount={totalMinor} size="base" />
+          {basketItems.length > 0 ? (
+            <View className="mt-4 gap-2">
+              <StepLabel n={2} text="Basket" />
+              {basketItems.map((line) => (
+                <View
+                  key={line.productId}
+                  className="flex-row items-center justify-between gap-2 rounded-xl border border-line bg-paper px-3 py-2.5">
+                  <View className="min-w-0 flex-1">
+                    <T weight="semibold" className="text-sm text-ink" numberOfLines={1}>
+                      {line.product.name}
+                    </T>
+                    <T className="text-xs text-ink-faint">
+                      {formatMoney(line.product.priceMinor * line.quantity)}
+                    </T>
+                  </View>
+                  <Stepper
+                    value={line.quantity}
+                    min={0}
+                    onChange={(next) => setLineQuantity(line.productId, next)}
+                  />
                 </View>
+              ))}
+              <View className="flex-row items-center justify-between px-1 pt-1">
+                <T className="text-xs text-ink-soft">Total ({basketItems.length} item{basketItems.length === 1 ? "" : "s"})</T>
+                <AmountText amount={totalMinor} size="base" />
               </View>
             </View>
           ) : null}
 
-          {selectedProduct ? (
+          {basketItems.length > 0 ? (
             <View className="mt-4 gap-2.5">
               <StepLabel n={3} text="Cash or credit?" />
               <View className="flex-row gap-2">
@@ -318,7 +454,7 @@ export default function SalesScreen() {
             </View>
           ) : null}
 
-          {selectedProduct && mode === "credit" ? (
+          {basketItems.length > 0 && mode === "credit" ? (
             <View className="mt-4 gap-2.5">
               <StepLabel n={4} text="Who&apos;s buying?" />
               {addingCustomer ? (
@@ -420,7 +556,7 @@ export default function SalesScreen() {
             title={
               saleMutation.isPending
                 ? "Recording…"
-                : selectedProduct
+                : basketItems.length > 0
                   ? `Record sale · ${formatMoney(totalMinor)}`
                   : "Record sale"
             }
@@ -493,13 +629,21 @@ function StepLabel({ n, text }: { n: number; text: string }) {
   );
 }
 
-function Stepper({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function Stepper({
+  value,
+  min = 1,
+  onChange,
+}: {
+  value: number;
+  min?: number;
+  onChange: (v: number) => void;
+}) {
   return (
     <View className="flex-row items-center overflow-hidden rounded-xl border border-line bg-paper-card">
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Decrease quantity"
-        onPress={() => onChange(Math.max(1, value - 1))}
+        onPress={() => onChange(Math.max(min, value - 1))}
         className="h-12 w-12 items-center justify-center border-r border-line active:bg-paper">
         <Ionicons name="remove" size={20} color="#1F5D3C" />
       </Pressable>

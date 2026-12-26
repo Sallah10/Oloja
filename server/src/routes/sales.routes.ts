@@ -43,6 +43,23 @@ const saleSchema = z.object({
   idempotencyKey: z.string().min(8).max(128).optional(),
 });
 
+const basketSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        productId: z.string().min(1),
+        quantity: z.number().int().positive(),
+        unitPriceMinor: z.number().int().positive().optional(),
+      }),
+    )
+    .min(1)
+    .max(50),
+  customerId: z.string().min(1).optional(),
+  onCredit: z.boolean().default(false),
+  note: z.string().trim().max(240).optional(),
+  idempotencyKey: z.string().min(8).max(128).optional(),
+});
+
 const paymentSchema = z.object({
   customerId: z.string().min(1),
   amountMinor: z.number().int().positive(),
@@ -155,6 +172,130 @@ salesRouter.post(
     }
 
     res.status(201).json({ transaction: result.transaction, stockQty: result.stockQty });
+  }),
+);
+
+salesRouter.post(
+  "/sales/basket",
+  requireRole(...NOT_VIEW),
+  asyncHandler(async (req, res) => {
+    const scoped = scopedFor(req as AuthedRequest);
+    const auth = (req as AuthedRequest).auth;
+    const { idempotencyKey, ...input } = basketSchema.parse(req.body);
+
+    const result = await runIdempotent(
+      scoped,
+      auth.tenantId,
+      idempotencyKey,
+      "POST",
+      "/api/sales/basket",
+      async (tx) => {
+        if (input.customerId) {
+          const customer = await tx.customer.findFirst({
+            where: { id: input.customerId },
+            select: { id: true },
+          });
+          if (!customer) throw new HttpError(404, "Customer not found");
+        }
+        if (input.onCredit && !input.customerId) {
+          throw new HttpError(400, "An on-credit sale needs a customerId");
+        }
+
+        // Aggregate requested quantities per product so duplicates can't oversell.
+        const requestedByProduct = new Map<string, number>();
+        for (const item of input.items) {
+          requestedByProduct.set(
+            item.productId,
+            (requestedByProduct.get(item.productId) ?? 0) + item.quantity,
+          );
+        }
+
+        const productMap = new Map<
+          string,
+          { id: string; name: string; priceMinor: number; costMinor: number; available: number }
+        >();
+        for (const [productId, totalReq] of requestedByProduct.entries()) {
+          const product = await tx.product.findFirst({
+            where: { id: productId },
+            select: { id: true, name: true, priceMinor: true, costMinor: true },
+          });
+          if (!product) throw new HttpError(404, "Product not found");
+          const available = await stockQty(tx, productId);
+          if (available < totalReq) {
+            throw new HttpError(400, `Not enough stock for ${product.name} (${available} available)`);
+          }
+          productMap.set(productId, { ...product, available });
+        }
+
+        const transactions = [];
+        const outOfStock: { productId: string; name: string }[] = [];
+        let totalMinor = 0;
+
+        for (const item of input.items) {
+          const product = productMap.get(item.productId)!;
+          const unitPriceMinor = item.unitPriceMinor ?? product.priceMinor;
+          const amountMinor = item.quantity * unitPriceMinor;
+          totalMinor += amountMinor;
+
+          const transaction = await tx.transaction.create({
+            data: {
+              tenantId: auth.tenantId,
+              type: "SALE",
+              productId: item.productId,
+              customerId: input.customerId ?? null,
+              quantity: item.quantity,
+              unitPriceMinor,
+              amountMinor,
+              onCredit: input.onCredit,
+              note: input.note,
+            },
+            select: saleFields,
+          });
+          await tx.stockMovement.create({
+            data: {
+              tenantId: auth.tenantId,
+              productId: item.productId,
+              type: "SALE",
+              quantity: -item.quantity,
+              unitCostMinor: product.costMinor,
+              note: "sale",
+            },
+          });
+          if (input.onCredit) {
+            await tx.debtEntry.create({
+              data: {
+                tenantId: auth.tenantId,
+                customerId: input.customerId!,
+                type: "CREDIT",
+                amountMinor,
+                transactionId: transaction.id,
+              },
+            });
+          }
+
+          product.available -= item.quantity;
+          if (product.available === 0) {
+            outOfStock.push({ productId: product.id, name: product.name });
+          }
+          transactions.push(transaction);
+        }
+
+        return { transactions, totalMinor, outOfStock };
+      },
+    );
+
+    for (const item of result.outOfStock) {
+      void notifyShop(auth.tenantId, {
+        title: `${item.name} is out of stock`,
+        body: "That was the last one. Restock it before the next customer asks.",
+        data: { screen: "product", productId: item.productId },
+      });
+    }
+
+    res.status(201).json({
+      transactions: result.transactions,
+      totalMinor: result.totalMinor,
+    });
   }),
 );
 

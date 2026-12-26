@@ -2,7 +2,7 @@ import { api } from "./api";
 import { ApiError } from "./errors";
 import { stockCounts, totalOwed } from "./insights";
 import { formatMoney } from "./money";
-import type { CustomerSummary, ProductSummary, TransactionSummary } from "./types";
+import type { CustomerSummary, FinanceSummary, ProductSummary, TransactionSummary } from "./types";
 import { advice, businessHealth } from "./whisper";
 
 /**
@@ -35,6 +35,7 @@ export function letterFacts(
   customers: CustomerSummary[],
   transactions: TransactionSummary[],
   now: Date = new Date(),
+  finance?: FinanceSummary | null,
 ): string[] {
   const h = businessHealth(products, customers, transactions, now);
   const stock = stockCounts(products);
@@ -64,6 +65,17 @@ export function letterFacts(
   if (h.belowCostRecentCount > 0) {
     facts.push(`Sales in the last fortnight that went below cost price: ${h.belowCostRecentCount}`);
   }
+  if (finance) {
+    if (finance.outflowTotalMinor > 0) {
+      facts.push(`Money spent this week (expenses & restocks): ${formatMoney(finance.outflowTotalMinor)}`);
+      const topOut = finance.outflowCategories[0];
+      if (topOut) {
+        facts.push(`Biggest expense this week: ${topOut.label} (${formatMoney(topOut.amountMinor)})`);
+      }
+    }
+    const netPrefix = finance.netMinor < 0 ? "-" : "";
+    facts.push(`Net cashflow this week: ${netPrefix}${formatMoney(Math.abs(finance.netMinor))}`);
+  }
 
   return facts;
 }
@@ -85,6 +97,7 @@ export function localLetter(
   customers: CustomerSummary[],
   transactions: TransactionSummary[],
   now: Date = new Date(),
+  finance?: FinanceSummary | null,
 ): string {
   const h = businessHealth(products, customers, transactions, now);
   const stock = stockCounts(products);
@@ -107,6 +120,13 @@ export function localLetter(
   if (owed > 0) {
     parts.push(`Customers still owe ${formatMoney(owed)}.`);
   }
+  if (finance && finance.outflowTotalMinor > 0) {
+    const netLabel =
+      finance.netMinor >= 0
+        ? `leaving ${formatMoney(finance.netMinor)} net`
+        : `putting net cashflow at -${formatMoney(Math.abs(finance.netMinor))}`;
+    parts.push(`You spent ${formatMoney(finance.outflowTotalMinor)} this week, ${netLabel}.`);
+  }
   const firstTip = tips[0];
   if (firstTip) {
     parts.push(`Next week, start here: ${firstTip.title.replace(/\.$/, "").toLowerCase()}.`);
@@ -127,8 +147,9 @@ export async function weeklyLetter(
   transactions: TransactionSummary[],
   shopName?: string,
   now: Date = new Date(),
+  finance?: FinanceSummary | null,
 ): Promise<WeeklyLetter> {
-  const facts = letterFacts(products, customers, transactions, now);
+  const facts = letterFacts(products, customers, transactions, now, finance);
   const tips = letterAdvice(products, customers, transactions, now);
 
   try {
@@ -141,9 +162,9 @@ export async function weeklyLetter(
     // Offline, or the route is not deployed yet: the local letter is the point
     // of this screen, so never surface the failure.
     if (!(err instanceof ApiError)) {
-      return { letter: localLetter(products, customers, transactions, now), source: "local", facts };
+      return { letter: localLetter(products, customers, transactions, now, finance), source: "local", facts };
     }
   }
 
-  return { letter: localLetter(products, customers, transactions, now), source: "local", facts };
+  return { letter: localLetter(products, customers, transactions, now, finance), source: "local", facts };
 }

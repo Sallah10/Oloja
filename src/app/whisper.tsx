@@ -17,7 +17,7 @@ import { cn } from "@/lib/cn";
 import { weeklyLetter, type WeeklyLetter } from "@/lib/letter";
 import { advice, businessHealth, whisper } from "@/lib/whisper";
 import { formatMoney } from "@/lib/money";
-import { CustomerSummary, ProductSummary, TransactionSummary } from "@/lib/types";
+import { CustomerSummary, FinanceSummary, ProductSummary, TransactionSummary } from "@/lib/types";
 
 /**
  * The full whisper read. Where the Home teaser pulls only the top two or three
@@ -41,6 +41,10 @@ export default function WhisperScreen() {
     queryKey: ["transactions"],
     queryFn: () => api<{ transactions: TransactionSummary[] }>("/api/transactions"),
   });
+  const financeQuery = useQuery({
+    queryKey: ["finance", "week"],
+    queryFn: () => api<FinanceSummary>("/api/finance?period=week"),
+  });
 
   const products = productsQuery.data?.products ?? [];
   const customers = customersQuery.data?.customers ?? [];
@@ -54,7 +58,16 @@ export default function WhisperScreen() {
   const handleLetter = async () => {
     setLetterBusy(true);
     try {
-      setLetter(await weeklyLetter(products, customers, transactions, tenant?.name));
+      setLetter(
+        await weeklyLetter(
+          products,
+          customers,
+          transactions,
+          tenant?.name,
+          new Date(),
+          financeQuery.data,
+        ),
+      );
     } finally {
       setLetterBusy(false);
     }
@@ -93,9 +106,6 @@ export default function WhisperScreen() {
         <Text weight="semibold" className="mt-2 text-base leading-6 text-ink">
           {thread.headline}
         </Text>
-        <Text className="mt-1 text-sm leading-5 text-ink-soft">
-          Every line below is a real number from your ledger - the whisper never invents.
-        </Text>
       </View>
 
       <View className="mt-4 rounded-2xl border border-line bg-paper-card p-4">
@@ -110,11 +120,6 @@ export default function WhisperScreen() {
           <>
             <Text weight="semibold" className="mt-2 text-base leading-6 text-ink">
               {letter.letter}
-            </Text>
-            <Text className="mt-2 text-[13px] leading-5 text-ink-faint">
-              {letter.source === "model"
-                ? "Written from the numbers on this page. Nothing was added to them."
-                : "Written on this phone from your ledger - same numbers, no cost, no account."}
             </Text>
             <Pressable
               accessibilityRole="button"
