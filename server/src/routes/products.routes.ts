@@ -352,6 +352,32 @@ productsRouter.patch(
   }),
 );
 
+productsRouter.delete(
+  "/products/:id",
+  requireRole(MembershipRole.OWNER),
+  asyncHandler(async (req, res) => {
+    const scoped = scopedFor(req as AuthedRequest);
+    const { id } = idParam.parse(req.params);
+
+    const exists = await scoped.product.findFirst({ where: { id }, select: { id: true } });
+    if (!exists) throw new HttpError(404, "Product not found");
+
+    const [txCount, movCount] = await Promise.all([
+      scoped.transaction.count({ where: { productId: id } }),
+      scoped.stockMovement.count({ where: { productId: id } }),
+    ]);
+
+    if (txCount === 0 && movCount === 0) {
+      await scoped.product.deleteMany({ where: { id } });
+      res.json({ ok: true, deleted: true, archived: false });
+      return;
+    }
+
+    await scoped.product.updateMany({ where: { id }, data: { archived: true } });
+    res.json({ ok: true, deleted: false, archived: true });
+  }),
+);
+
 productsRouter.post(
   "/products/:id/stock",
   requireRole(...NOT_VIEW),

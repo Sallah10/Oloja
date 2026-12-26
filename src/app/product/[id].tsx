@@ -1,7 +1,8 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Redirect, useLocalSearchParams } from "expo-router";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { BackLink } from "@/components/ui/back-link";
 import { Button } from "@/components/ui/button";
@@ -40,10 +41,13 @@ const toDraft = (p: ProductSummary): Draft => ({
 
 export default function ProductScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
   const { isSignedIn, canManageProducts, canTransact } = useAuth();
   const queryClient = useQueryClient();
   const feedback = useFeedback();
 
+  const [editOpen, setEditOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -111,6 +115,25 @@ export default function ProductScreen() {
       void invalidate();
     },
     onError: (err) => setStockError(err instanceof ApiError ? err.message : "Could not update stock"),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: () =>
+      api<{ ok: true; deleted: boolean; archived: boolean }>(`/api/products/${id}`, {
+        method: "DELETE",
+      }),
+    onSuccess: (res) => {
+      feedback.show(
+        res.deleted ? "Product deleted" : "Product archived",
+        "success",
+      );
+      void queryClient.invalidateQueries({ queryKey: ["products"] });
+      router.replace("/inventory");
+    },
+    onError: (err) => {
+      setConfirmDelete(false);
+      setEditError(err instanceof ApiError ? err.message : "Could not remove product");
+    },
   });
 
   const submitEdit = () => {
@@ -184,62 +207,47 @@ export default function ProductScreen() {
     <Screen scroll>
       <View className="flex-row items-center gap-3">
         <BackLink fallback="/inventory" />
-        <Text display weight="semibold" className="min-w-0 flex-1 text-2xl leading-7 text-ink" numberOfLines={3}>
+        <Text display weight="semibold" className="min-w-0 flex-1 text-2xl leading-7 text-ink" numberOfLines={2}>
           {product?.name ?? "Product"}
         </Text>
+        {canManageProducts && product ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setEditOpen((v) => !v);
+              setConfirmDelete(false);
+            }}
+            className="flex-row items-center gap-1 rounded-full border border-line bg-paper-card px-3 py-1.5 active:opacity-75">
+            <Ionicons name={editOpen ? "checkmark" : "create-outline"} size={14} color="#1F5D3C" />
+            <Text weight="semibold" className="text-xs text-accent">
+              {editOpen ? "Done" : "Edit"}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
 
       {product ? (
         <View className="mt-5 gap-4">
           <View className="rounded-3xl border border-accent-deep bg-accent-deep px-5 py-5">
-            <View className="flex-row items-center justify-between">
-              <Text weight="semibold" className="text-[13px] uppercase tracking-[1.6px] text-white/60">
-                Stock on hand
-              </Text>
-              <Badge
-                tone={out ? "danger" : low ? "gold" : "ink"}
-                label={out ? "Out of stock" : low ? "Running low" : "In stock"}
-              />
-            </View>
-            <Text
-              weight="bold"
-              className="mt-2 text-5xl tabular-nums tracking-tight text-white"
-              style={{ fontVariant: ["tabular-nums"] }}>
-              {product.stockQty}
-            </Text>
-            <Text className="mt-1 text-sm text-white/70">
-              Sells for {formatMoney(product.priceMinor)} ·{" "}
-              {product.costMinor > 0 ? (
-                <Text weight="semibold" style={{ color: "#FFF" }}>
-                  margin {formatMoney(product.priceMinor - product.costMinor)}
+            <View className="flex-row items-center justify-between gap-3">
+              <View className="flex-1">
+                <View className="flex-row items-center gap-2">
+                  <Text weight="semibold" className="text-[13px] uppercase tracking-[1.6px] text-white/60">
+                    Stock on hand
+                  </Text>
+                  <Badge
+                    tone={out ? "danger" : low ? "gold" : "ink"}
+                    label={out ? "Out" : low ? "Low" : "In stock"}
+                  />
+                </View>
+                <Text
+                  weight="bold"
+                  className="mt-2 text-5xl tabular-nums tracking-tight text-white"
+                  style={{ fontVariant: ["tabular-nums"] }}>
+                  {product.stockQty}
                 </Text>
-              ) : (
-                <Text style={{ color: "#FFF" }}>no cost yet - add it on a restock</Text>
-              )}
-            </Text>
-            {product.lowStockThreshold > 0 ? (
-              <Text className="mt-0.5 text-xs text-white/45">
-                Low-stock alert at {product.lowStockThreshold} units
-              </Text>
-            ) : null}
-            {product.barcode ? (
-              <Text className="mt-0.5 text-xs text-white/45">
-                Barcode · {product.barcode}
-              </Text>
-            ) : null}
-          </View>
-
-          {canManageProducts ? (
-            <Card className="p-4">
-              <Text weight="medium" className="text-base text-ink">
-                Shelf photo
-              </Text>
-              <Text className="mt-1 text-[13px] leading-5 text-ink-soft">
-                A picture on the shelf stops a mix-up at the counter. It is shrunk on this phone
-                before it is sent.
-              </Text>
-
-              <View className="mt-3 flex-row items-center gap-3">
+              </View>
+              {product.hasImage ? (
                 <ProductThumb
                   productId={product.id}
                   hasImage={product.hasImage}
@@ -247,36 +255,151 @@ export default function ProductScreen() {
                   name={product.name}
                   size="lg"
                 />
-                <View className="flex-1 gap-2">
-                  <Button
-                    title={photoBusy ? "Working." : "Take a photo"}
-                    variant="secondary"
-                    disabled={photoBusy}
-                    onPress={() => void handlePhoto("camera")}
-                  />
-                  <Button
-                    title="Choose from gallery"
-                    variant="secondary"
-                    disabled={photoBusy}
-                    onPress={() => void handlePhoto("library")}
-                  />
-                  {product.hasImage ? (
-                    <Button
-                      title="Remove photo"
-                      variant="danger"
-                      disabled={photoBusy}
-                      onPress={() => void handleRemovePhoto()}
-                    />
-                  ) : null}
-                </View>
-              </View>
-              {photoError ? (
-                <Text className="mt-2 text-sm text-danger-deep">{photoError}</Text>
               ) : null}
-            </Card>
+            </View>
+            <Text className="mt-2 text-sm text-white/75">
+              {formatMoney(product.priceMinor)} ·{" "}
+              {product.costMinor > 0 ? (
+                <Text weight="semibold" style={{ color: "#FFF" }}>
+                  margin {formatMoney(product.priceMinor - product.costMinor)}
+                </Text>
+              ) : (
+                <Text style={{ color: "#FFF" }}>no cost yet</Text>
+              )}
+            </Text>
+            {product.lowStockThreshold > 0 || product.barcode ? (
+              <Text className="mt-1 text-xs text-white/50">
+                {[
+                  product.lowStockThreshold > 0 ? `Alert ≤ ${product.lowStockThreshold}` : null,
+                  product.barcode ? `Barcode ${product.barcode}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Text>
+            ) : null}
+          </View>
+
+          {canManageProducts && editOpen ? (
+            <>
+              <Card className="p-4">
+                <Text weight="medium" className="text-base text-ink">
+                  Photo
+                </Text>
+                <View className="mt-3 flex-row items-center gap-3">
+                  <ProductThumb
+                    productId={product.id}
+                    hasImage={product.hasImage}
+                    imageVersion={product.imageVersion}
+                    name={product.name}
+                    size="lg"
+                  />
+                  <View className="flex-1 gap-2">
+                    <Button
+                      title={photoBusy ? "Working…" : "Take photo"}
+                      variant="secondary"
+                      disabled={photoBusy}
+                      onPress={() => void handlePhoto("camera")}
+                    />
+                    <Button
+                      title="Gallery"
+                      variant="secondary"
+                      disabled={photoBusy}
+                      onPress={() => void handlePhoto("library")}
+                    />
+                    {product.hasImage ? (
+                      <Button
+                        title="Remove photo"
+                        variant="danger"
+                        disabled={photoBusy}
+                        onPress={() => void handleRemovePhoto()}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+                {photoError ? (
+                  <Text className="mt-2 text-sm text-danger-deep">{photoError}</Text>
+                ) : null}
+              </Card>
+
+              <Card className="p-4">
+                <Text weight="medium" className="text-base text-ink">
+                  Edit details
+                </Text>
+                <View className="mt-3 gap-3">
+                  <Field label="Name" value={fields?.name ?? ""} onChangeText={(v) => setField("name", v)} />
+                  <Field
+                    label="Selling price (₦)"
+                    value={fields?.price ?? ""}
+                    onChangeText={(v) => setField("price", v)}
+                    keyboardType="numeric"
+                  />
+                  <Field
+                    label="Cost price (₦)"
+                    value={fields?.cost ?? ""}
+                    onChangeText={(v) => setField("cost", v)}
+                    keyboardType="numeric"
+                  />
+                  <Field
+                    label="Low-stock alert (units)"
+                    value={fields?.threshold ?? ""}
+                    onChangeText={(v) => setField("threshold", v)}
+                    keyboardType="numeric"
+                  />
+                  <Field
+                    label="Barcode (optional)"
+                    value={fields?.barcode ?? ""}
+                    onChangeText={(v) => setField("barcode", v)}
+                    placeholder="e.g. 6221085606614"
+                  />
+                  <ScanBarcodeButton onScan={(code) => setField("barcode", code)} />
+                </View>
+                {editError ? <Text className="mt-3 text-sm text-danger">{editError}</Text> : null}
+                <Button
+                  title={editMutation.isPending ? "Saving…" : "Save details"}
+                  onPress={submitEdit}
+                  disabled={editMutation.isPending}
+                  className="mt-4"
+                />
+              </Card>
+
+              <Card className="border-danger/30 bg-danger-tint/40 p-4">
+                {confirmDelete ? (
+                  <View className="gap-2.5">
+                    <Text weight="semibold" className="text-sm text-danger-deep">
+                      Remove {product.name} from your shelf?
+                    </Text>
+                    <Text className="text-xs leading-4 text-ink-soft">
+                      Past sales stay intact in your reports.
+                    </Text>
+                    <View className="flex-row gap-2">
+                      <Button
+                        title={deleteMutation.isPending ? "Removing…" : "Yes, remove"}
+                        variant="danger"
+                        disabled={deleteMutation.isPending}
+                        onPress={() => deleteMutation.mutate()}
+                        className="flex-1"
+                      />
+                      <Button
+                        title="Cancel"
+                        variant="secondary"
+                        disabled={deleteMutation.isPending}
+                        onPress={() => setConfirmDelete(false)}
+                        className="flex-1"
+                      />
+                    </View>
+                  </View>
+                ) : (
+                  <Button
+                    title="Remove product"
+                    variant="danger"
+                    onPress={() => setConfirmDelete(true)}
+                  />
+                )}
+              </Card>
+            </>
           ) : null}
 
-          {canTransact ? (
+          {canTransact && !editOpen ? (
             <Card className="p-4">
               <Text weight="medium" className="text-base text-ink">
                 Update stock
@@ -301,18 +424,13 @@ export default function ProductScreen() {
                   className="flex-1"
                 />
               </View>
-              <Text className="mt-2 text-xs text-ink-faint">
-                {stockType === "RESTOCK"
-                  ? "Goods came in? Record them here - it also refreshes the cost price."
-                  : "Fix a wrong count: a minus removes stock, a plus adds it."}
-              </Text>
               <View className={cn("mt-3 gap-3", stockType === "ADJUST" && "flex-row")}>
                 <Field
-                  label={stockType === "ADJUST" ? "Change (can be −)" : "Units received"}
+                  label={stockType === "ADJUST" ? "Change (e.g. -2)" : "Units received"}
                   value={stockQty}
                   onChangeText={setStockQty}
                   keyboardType="numbers-and-punctuation"
-                  placeholder={stockType === "ADJUST" ? "e.g. -2" : "e.g. 12"}
+                  placeholder={stockType === "ADJUST" ? "-2" : "12"}
                   className={stockType === "ADJUST" ? "flex-1" : undefined}
                 />
                 {stockType === "RESTOCK" ? (
@@ -321,7 +439,7 @@ export default function ProductScreen() {
                     value={stockCost}
                     onChangeText={setStockCost}
                     keyboardType="numeric"
-                    placeholder="e.g. 8000"
+                    placeholder="8000"
                   />
                 ) : null}
               </View>
@@ -330,7 +448,7 @@ export default function ProductScreen() {
                   label="Note (optional)"
                   value={stockNote}
                   onChangeText={setStockNote}
-                  placeholder="e.g. supplier damaged 2 units"
+                  placeholder="e.g. damaged 2 units"
                 />
               </View>
               {stockError ? <Text className="mt-3 text-sm text-danger">{stockError}</Text> : null}
@@ -338,51 +456,6 @@ export default function ProductScreen() {
                 title={stockMutation.isPending ? "Saving…" : "Save stock change"}
                 onPress={submitStock}
                 disabled={stockMutation.isPending}
-                className="mt-4"
-              />
-            </Card>
-          ) : null}
-
-          {canManageProducts ? (
-            <Card className="p-4">
-              <Text weight="medium" className="text-base text-ink">
-                Details
-              </Text>
-              <View className="mt-3 gap-3">
-                <Field label="Name" value={fields?.name ?? ""} onChangeText={(v) => setField("name", v)} />
-                <Field
-                  label="Selling price (₦)"
-                  value={fields?.price ?? ""}
-                  onChangeText={(v) => setField("price", v)}
-                  keyboardType="numeric"
-                />
-                <Field
-                  label="Cost price (₦)"
-                  value={fields?.cost ?? ""}
-                  onChangeText={(v) => setField("cost", v)}
-                  keyboardType="numeric"
-                />
-                <Field
-                  label="Low-stock alert at"
-                  value={fields?.threshold ?? ""}
-                  onChangeText={(v) => setField("threshold", v)}
-                  keyboardType="numeric"
-                  helper="In units, not naira - flag when this many are left."
-                />
-                <Field
-                  label="Barcode (optional)"
-                  value={fields?.barcode ?? ""}
-                  onChangeText={(v) => setField("barcode", v)}
-                  placeholder="e.g. 6221085606614"
-                  helper="Scan from the shelf so the till finds it in one scan."
-                />
-                <ScanBarcodeButton onScan={(code) => setField("barcode", code)} />
-              </View>
-              {editError ? <Text className="mt-3 text-sm text-danger">{editError}</Text> : null}
-              <Button
-                title={editMutation.isPending ? "Saving…" : "Save details"}
-                onPress={submitEdit}
-                disabled={editMutation.isPending}
                 className="mt-4"
               />
             </Card>

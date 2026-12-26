@@ -8,22 +8,18 @@ import { FinanceCard, FinanceEntryInput, LogMoneySheet } from "@/components/fina
 import { useFeedback } from "@/components/feedback";
 import { AmountText } from "@/components/ui/amount-text";
 import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { OnboardingChecklist, OnboardingStep } from "@/components/ui/onboarding-checklist";
 import { Screen } from "@/components/ui/screen";
 import { ScreenHeader } from "@/components/ui/screen-header";
-import { SectionHeader } from "@/components/ui/section-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Text } from "@/components/ui/text";
 import { WhisperSection } from "@/components/whisper";
 import { useAuth } from "@/context/auth-context";
 import { api } from "@/lib/api";
 import {
-  biggestDebtor,
   salesThisWeek,
   salesToday,
   stockCounts,
-  topProductThisWeek,
   totalOwed,
 } from "@/lib/insights";
 import { formatMoney } from "@/lib/money";
@@ -63,8 +59,6 @@ export default function DashboardScreen() {
   const owed = totalOwed(customers);
   const owedCount = customers.filter((c) => c.debtMinor > 0).length;
   const stock = stockCounts(products);
-  const top = topProductThisWeek(transactions, products);
-  const debtor = biggestDebtor(customers);
 
   const logMoney = useMutation({
     mutationFn: (input: FinanceEntryInput) => api("/api/finance/entries", { method: "POST", body: input }),
@@ -233,59 +227,13 @@ export default function DashboardScreen() {
         />
       </View>
 
-      {canTransact ? (
-        <View className="mt-6">
-          <SectionHeader title="Quick actions" className="mb-2.5" />
-          <View className="flex-row gap-3">
-            <ActionTile
-              icon="person-add-outline"
-              label="Add customer"
-              onPress={() => open("/customers")}
-            />
-            <ActionTile icon="add-circle-outline" label="Stock in" onPress={() => open("/inventory")} />
-          </View>
-        </View>
-      ) : (
-        <View className="mt-6 rounded-2xl border border-line bg-paper-card px-4 py-4">
+      {!canTransact ? (
+        <View className="mt-5 rounded-2xl border border-line bg-paper-card px-4 py-3.5">
           <Text className="text-sm leading-5 text-ink-soft">
-            You&apos;re watching this shop as a guest. Ask an owner if you need to record sales or
-            move stock.
+            View-only access. Ask an owner to record sales or update stock.
           </Text>
         </View>
-      )}
-
-      <View className="mt-6">
-        <SectionHeader title="Reading your shop" className="mb-2.5" />
-        <View className="gap-3">
-          <InsightRow
-            icon="trending-up"
-            title="Top seller this week"
-            body={
-              top
-                ? `${top.name} · ${top.quantity} unit${top.quantity === 1 ? "" : "s"}`
-                : transactions.length === 0
-                  ? "No sales yet - the first one starts the story."
-                  : "No sale recorded in the last 7 days."
-            }
-          />
-          <InsightRow
-            icon="people-outline"
-            title="Biggest balance"
-            body={
-              debtor
-                ? `${debtor.name} · ${formatMoney(debtor.debtMinor)}`
-                : "Nobody owes you money right now."
-            }
-          />
-        </View>
-      </View>
-
-      <View className="mt-6 rounded-2xl border border-line bg-paper-card p-4">
-        <Text className="text-xs leading-5 text-ink-faint">
-          Every sale lands straight in your ledger. Balances are added to, never edited - so the
-          numbers always tell the truth, even on the busiest market day.
-        </Text>
-      </View>
+      ) : null}
 
       <LogMoneySheet
         open={logOpen}
@@ -294,35 +242,5 @@ export default function DashboardScreen() {
         saving={logMoney.isPending}
       />
     </Screen>
-  );
-}
-
-function ActionTile({ icon, label, onPress }: { icon: keyof typeof Ionicons.glyphMap; label: string; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      className="flex-1 items-center justify-center gap-2 rounded-2xl border border-line bg-paper-card px-3 py-4 active:opacity-80">
-      <Ionicons name={icon} size={22} color="#1F5D3C" />
-      <Text weight="medium" className="text-sm text-ink">
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
-function InsightRow({ icon, title, body }: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }) {
-  return (
-    <Card className="flex-row items-center gap-3 px-4 py-3.5">
-      <View className="h-10 w-10 items-center justify-center rounded-xl bg-accent-tint">
-        <Ionicons name={icon} size={18} color="#1F5D3C" />
-      </View>
-      <View className="flex-1">
-        <Text className="text-xs text-ink-faint">{title}</Text>
-        <Text weight="semibold" className="mt-0.5 text-sm leading-5 text-ink">
-          {body}
-        </Text>
-      </View>
-    </Card>
   );
 }

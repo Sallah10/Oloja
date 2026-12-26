@@ -44,8 +44,11 @@ export function WhisperSection({
     void notifyUrgentCards(urgent);
   }, [thread]);
 
+  const topCards = thread.cards.slice(0, 2);
+  if (topCards.length === 0) return null;
+
   return (
-    <View className="mt-6">
+    <View className="mt-5">
       <SectionHeader
         title="The whisper"
         className="mb-2.5"
@@ -54,17 +57,13 @@ export function WhisperSection({
             accessibilityRole="button"
             onPress={() => router.navigate("/whisper")}
             className="flex-row items-center gap-1 active:opacity-70">
-            <Text className="text-xs text-ink-faint">The full read</Text>
+            <Text className="text-xs text-ink-faint">Full read</Text>
             <Ionicons name="chevron-forward" size={13} color="#B3A78D" />
           </Pressable>
         }
       />
-      <View className="mb-2.5 flex-row items-center gap-1.5">
-        <Ionicons name="ear-outline" size={13} color="#B3A78D" />
-        <Text className="text-xs text-ink-faint">{thread.headline}</Text>
-      </View>
-      <View className="gap-3">
-        {thread.cards.map((card) => (
+      <View className="gap-2.5">
+        {topCards.map((card) => (
           <WhisperRow key={card.id} card={card} />
         ))}
       </View>
