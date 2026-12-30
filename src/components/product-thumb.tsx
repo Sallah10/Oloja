@@ -57,13 +57,14 @@ export function ProductThumb({
   }
 
   return (
-    <Image
-      source={{ uri: url, headers: authHeaders() }}
-      style={{ width: "100%", height: "100%" }}
-      contentFit="cover"
-      transition={150}
-      accessibilityLabel={`Photo of ${name}`}
-      className={cn("overflow-hidden bg-line-soft", box, radius, className)}
-    />
+    <View className={cn("shrink-0 overflow-hidden bg-line-soft", box, radius, className)}>
+      <Image
+        source={{ uri: url, headers: authHeaders() }}
+        style={{ width: "100%", height: "100%" }}
+        contentFit="cover"
+        transition={150}
+        accessibilityLabel={`Photo of ${name}`}
+      />
+    </View>
   );
 }
