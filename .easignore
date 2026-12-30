@@ -1,6 +1,5 @@
 # EAS Build uses .easignore instead of .gitignore when present.
-
-node*modules/
+node_modules/
 server/node_modules/
 server/dist/
 .expo/
@@ -8,27 +7,25 @@ dist/
 web-build/
 expo-env.d.ts
 .kotlin/
-*.orig.\_
-_.jks
-_.p8
-_.p12
-_.key
-_.mobileprovision
-.metro-health-check_
-npm-debug._
-yarn-debug._
-yarn-error._
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
 .DS_Store
-_.pem
+*.pem
 .env
 .env*
 .env*.local
-\*.tsbuildinfo
+*.tsbuildinfo
 /ios
 /android
 
 # Windows-generated lockfiles omit Linux-only optional deps (@emnapi/core, etc.),
-
 # which makes `npm ci` fail on EAS Linux builders. Excluding it lets EAS run `npm install`.
-
 package-lock.json
